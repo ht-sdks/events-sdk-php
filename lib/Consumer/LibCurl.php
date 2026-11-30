@@ -81,19 +81,30 @@ class LibCurl extends QueueConsumer
             curl_setopt($ch, CURLOPT_URL, $url);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 
-            // retry failed requests just once to diminish impact on performance
             $responseContent = curl_exec($ch);
 
-            $err = curl_error($ch);
-            if ($err) {
-                $this->handleError(curl_errno($ch), $err);
-                return false;
+            $errorCode = curl_errno($ch);
+            if ($errorCode !== 0) {
+                $this->handleError($errorCode, curl_error($ch));
+                $retryable = in_array($errorCode, [
+                    CURLE_COULDNT_CONNECT,
+                    CURLE_OPERATION_TIMEDOUT,
+                    CURLE_GOT_NOTHING,
+                    CURLE_SEND_ERROR,
+                    CURLE_RECV_ERROR,
+                ], true);
+                if (!$retryable || $backoff * 2 >= $this->max_backoff_ms) {
+                    return false;
+                }
+
+                unset($ch);
+                usleep($backoff * 1000);
+                $backoff *= 2;
+                continue;
             }
 
             $responseCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-            //close connection
-            curl_close($ch);
+            unset($ch);
 
             if ($responseCode !== 200) {
                 // log error

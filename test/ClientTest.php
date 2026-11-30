@@ -38,6 +38,36 @@ class ClientTest extends TestCase
         ];
     }
 
+    public function testFlushRetriesAfterCurlConnectionReset(): void
+    {
+        $collector = proc_open(
+            [PHP_BINARY, __DIR__ . '/fixtures/curl-reset-collector.php'],
+            [1 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($collector);
+
+        try {
+            $host = trim((string)fgets($pipes[1]));
+            self::assertNotSame('', $host);
+            $client = new Client('test', ['host' => 'http://' . $host]);
+            $ids = ['first', 'second', 'third'];
+            foreach ($ids as $id) {
+                self::assertTrue($client->track(['event' => 'test', 'userId' => 'user', 'messageId' => $id]));
+            }
+
+            self::assertTrue($client->flush());
+            $first = fgets($pipes[1]);
+            self::assertIsString($first);
+            self::assertSame($ids, array_column(json_decode($first, true)['batch'], 'messageId'));
+            self::assertSame($first, fgets($pipes[1]));
+        } finally {
+            fclose($pipes[1]);
+            proc_terminate($collector);
+            proc_close($collector);
+        }
+    }
+
     /** @dataProvider httpStatuses */
     public function testTransientHttpStatus(int $status, bool $expected): void
     {
